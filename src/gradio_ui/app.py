@@ -85,13 +85,25 @@ with gr.Blocks(title="Data Platform Chatbot") as demo:
             try:
                 print(f"Invoking Bedrock Agent - ID: {BEDROCK_AGENT_ID}, Alias: {BEDROCK_AGENT_ALIAS_ID}")
                 print(f"Message: {message}, MCP Type: {mcp_type}, Show Reasoning: {verbose}")
+                # enhanced_message = message
                 
-                # Send message directly - let agent decide if MCP tools are needed
-                enhanced_message = message
+                # # Use a unique session ID to avoid cached agent state
+                # import uuid
+                # session_id = f"gradio-{str(uuid.uuid4())[:8]}"
+                # Build conversation context from chat history
+                context = ""
+                if len(chat_history) > 1:  # More than just current user message
+                    context = "Previous conversation:\n"
+                    for msg in chat_history[:-1]:  # Exclude current message
+                        role = "User" if msg["role"] == "user" else "Assistant"
+                        context += f"{role}: {msg['content']}\n"
+                    context += "\nCurrent question: "
                 
-                # Use a unique session ID to avoid cached agent state
+                enhanced_message = context + message
+                
+                # Use consistent session ID for conversation continuity
                 import uuid
-                session_id = f"gradio-{str(uuid.uuid4())[:8]}"
+                session_id = f"gradio-session-{hash(str(chat_history[:1])) % 10000}"
                 
                 response = bedrock_agent.invoke_agent(
                     agentId=BEDROCK_AGENT_ID,
@@ -100,7 +112,7 @@ with gr.Blocks(title="Data Platform Chatbot") as demo:
                     sessionId=session_id,
                     enableTrace=True
                 )
-                
+                # TO-DO: when the chat history is too long, then ask agent to summarize the session
                 print(f"Bedrock agent response keys: {list(response.keys())}")
                 
                 # Extract response text from Bedrock agent response

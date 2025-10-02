@@ -13,6 +13,10 @@ resource "aws_cognito_user_pool" "main" {
     require_uppercase = true
   }
   
+  lifecycle {
+    ignore_changes = [schema]
+  }
+  
   tags = local.tags
 }
 
@@ -22,8 +26,13 @@ resource "aws_cognito_user_pool_client" "client" {
   generate_secret     = false
   explicit_auth_flows = ["ALLOW_USER_PASSWORD_AUTH", "ALLOW_REFRESH_TOKEN_AUTH"]
   
-  # Hosted UI available for password management only
-  # OAuth flows disabled due to HTTP callback URL limitations
+  # OAuth configuration for SSO
+  allowed_oauth_flows                  = ["code"]
+  allowed_oauth_scopes                 = ["openid", "email"]
+  allowed_oauth_flows_user_pool_client = true
+  callback_urls                        = ["https://${aws_lb.main.dns_name}/callback"]
+  logout_urls                          = ["https://${aws_lb.main.dns_name}"]
+  supported_identity_providers         = ["EntraIDP", "COGNITO"]
 }
 
 resource "aws_cognito_user_pool_domain" "main" {

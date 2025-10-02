@@ -126,7 +126,7 @@ class MongoDBMCP(BaseMCP):
             
             try:
                 args = self._parse_json_args(args_str) if args_str.strip() else []
-            except json.JSONDecodeError as e:
+            except (json.JSONDecodeError, ValueError) as e:
                 raise ValueError(f"Failed to parse JSON arguments from shell command: {e}")
 
             params = {
@@ -184,23 +184,37 @@ class MongoDBMCP(BaseMCP):
         if not args_str.strip():
             return []
         
-        # Clean up the string - remove extra whitespace and newlines
-        clean_str = re.sub(r'\s+', ' ', args_str.strip())
-        
-        # Convert MongoDB shell syntax to valid JSON
-        # Replace MongoDB operators (e.g., $match, $group) - keep them as is
-        # Replace unquoted property names with quoted ones, but preserve MongoDB operators
-        json_str = re.sub(r'(\$\w+)', r'"\1"', clean_str)  # Quote MongoDB operators
-        json_str = re.sub(r'(\w+)\s*:', r'"\1":', json_str)  # Quote property names
-        json_str = re.sub(r'"(\$\w+)"', r'\1', json_str)  # Unquote MongoDB operators back
+        # Clean up the string - normalize whitespace but preserve structure
+        clean_str = args_str.strip()
         
         try:
-            # Try to parse as a single JSON object/array first
-            return [json.loads(json_str)]
+            # First try parsing as-is (in case it's already valid JSON)
+            return [json.loads(clean_str)]
         except json.JSONDecodeError:
-            # If that fails, try splitting by commas and parsing each part
-            arg_list = re.split(r',\s*(?=\{)', json_str)
-            return [json.loads(arg.strip()) for arg in arg_list if arg.strip()]
+            pass
+        
+        # Convert MongoDB shell syntax to valid JSON
+        # More careful regex to avoid breaking existing quoted strings
+        json_str = clean_str
+        
+        # Quote unquoted property names, but avoid already quoted strings and MongoDB operators
+        # This regex looks for word characters followed by colon, but not inside quotes
+        json_str = re.sub(r'(?<!["\'])\b(\w+)(?!["\'])\s*:', r'"\1":', json_str)
+        
+        # Fix any double-quoted MongoDB operators (like "$match" -> $match)
+        json_str = re.sub(r'"(\$\w+)"', r'\1', json_str)
+        
+        try:
+            return [json.loads(json_str)]
+        except json.JSONDecodeError as e:
+            # Last resort: try to extract just the array/object content
+            if clean_str.startswith('[') and clean_str.endswith(']'):
+                try:
+                    return [json.loads(clean_str)]
+                except:
+                    pass
+            
+            raise ValueError(f"Failed to parse MongoDB arguments: {e}")
 
     def _map_method_to_operation(self, method: str) -> str:
         """Maps a MongoDB shell method name to a standardized operation name."""

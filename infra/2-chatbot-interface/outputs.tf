@@ -3,6 +3,11 @@ output "alb_dns_name" {
   value       = aws_lb.main.dns_name
 }
 
+output "alb_https_url" {
+  description = "HTTPS URL of the load balancer"
+  value       = "https://${aws_lb.main.dns_name}"
+}
+
 output "cognito_user_pool_id" {
   description = "The ID of the Cognito User Pool"
   value       = aws_cognito_user_pool.main.id
