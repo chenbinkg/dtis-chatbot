@@ -162,7 +162,7 @@ def lambda_handler(event, context):
         #     return handle_neptune_query(mcp_request['query'], context)
         
         # Ensure mcp_type is valid
-        valid_mcp_types = ['mongodb', 'mongodb_external', 'aws', 'sequential_thinking']
+        valid_mcp_types = ['mongodb', 'mongodb_external', 'aws', 'sequential_thinking', 'file_export', 'map_visualization']
         if mcp_request['mcp_type'] not in valid_mcp_types:
             logger.warning(f"Invalid mcp_type: {mcp_request['mcp_type']}, defaulting to mongodb")
             mcp_request['mcp_type'] = 'mongodb'

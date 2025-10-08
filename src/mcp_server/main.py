@@ -9,6 +9,8 @@ from mcp.mongodb_mcp import MongoDBMCP
 from mcp.mongodb_external_mcp import MongoDBExternalMCP
 from mcp.aws_mcp import AWSMCP
 from mcp.sequential_thinking_mcp import SequentialThinkingMCP
+from mcp.file_export_mcp import FileExportMCP
+from mcp.map_visualization_mcp import MapVisualizationMCP
 
 # Function to get parameters from SSM
 def get_ssm_parameter(name, default_value=None):
@@ -43,6 +45,8 @@ mongodb_mcp = MongoDBMCP(MONGO_URI, MONGO_DB)  # Our custom implementation
 mongodb_external_mcp = MongoDBExternalMCP(MONGODB_MCP_SERVER_URL)  # External MongoDB MCP server
 aws_mcp = AWSMCP()
 sequential_thinking_mcp = SequentialThinkingMCP()
+file_export_mcp = FileExportMCP()
+map_visualization_mcp = MapVisualizationMCP()
 
 # Request models
 class MCPRequest(BaseModel):
@@ -76,6 +80,10 @@ async def process_query(request: MCPRequest):
             result = aws_mcp.process(request.query, request.parameters)
         elif request.mcp_type == "sequential_thinking":
             result = sequential_thinking_mcp.process(request.query, request.parameters)
+        elif request.mcp_type == "file_export":
+            result = file_export_mcp.process(request.query, request.parameters)
+        elif request.mcp_type == "map_visualization":
+            result = map_visualization_mcp.process(request.query, request.parameters)
         else:
             raise HTTPException(status_code=400, detail=f"Unknown MCP type: {request.mcp_type}")
         
@@ -94,7 +102,9 @@ async def get_mcp_types():
             {"id": "mongodb", "name": "MongoDB MCP", "description": "Process MongoDB queries (custom implementation)"},
             {"id": "mongodb_external", "name": "External MongoDB MCP", "description": "Process MongoDB queries using the official MongoDB MCP server"},
             {"id": "aws", "name": "AWS MCP", "description": "Process AWS service interactions"},
-            {"id": "sequential_thinking", "name": "Sequential Thinking MCP", "description": "Process complex reasoning tasks"}
+            {"id": "sequential_thinking", "name": "Sequential Thinking MCP", "description": "Process complex reasoning tasks"},
+            {"id": "file_export", "name": "File Export MCP", "description": "Generate Excel/CSV files from data"},
+            {"id": "map_visualization", "name": "Map Visualization MCP", "description": "Create interactive maps with observation points"}
         ]
     }
 

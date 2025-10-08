@@ -282,7 +282,7 @@ class MongoDBMCP(BaseMCP):
         if operation == "find":
             filter_query = params.get("filter", {})
             projection = params.get("projection")
-            limit = params.get("limit", 100)
+            limit = min(params.get("limit", 100), 1000)  # Cap at 1000 records
             
             cursor = collection.find(filter_query, projection=projection)
             results = list(cursor.limit(limit))
@@ -290,6 +290,17 @@ class MongoDBMCP(BaseMCP):
             for doc in results:
                 if "_id" in doc:
                     doc["_id"] = str(doc["_id"])
+            
+            # Truncate if result is too large
+            result_str = str(results)
+            if len(result_str) > 50000:  # ~12.5K tokens
+                return {
+                    "results": results[:50],  # Return first 50 records
+                    "truncated": True,
+                    "total_found": len(results),
+                    "message": f"Results truncated. Showing first 50 of {len(results)} records. Use file export for full data."
+                }
+            
             return results
         
         if operation == "count":
@@ -299,11 +310,28 @@ class MongoDBMCP(BaseMCP):
         
         if operation == "aggregate":
             pipeline = params.get("pipeline", [])
+            
+            # Add limit to pipeline if not present
+            has_limit = any('$limit' in str(stage) for stage in pipeline)
+            if not has_limit:
+                pipeline.append({"$limit": 1000})
+            
             results = list(collection.aggregate(pipeline))
             
             for doc in results:
                 if "_id" in doc:
                     doc["_id"] = str(doc["_id"])
+            
+            # Truncate if result is too large
+            result_str = str(results)
+            if len(result_str) > 50000:  # ~12.5K tokens
+                return {
+                    "results": results[:50],  # Return first 50 records
+                    "truncated": True,
+                    "total_found": len(results),
+                    "message": f"Results truncated. Showing first 50 of {len(results)} records. Use file export for full data."
+                }
+            
             return results
         
         return {"error": f"Unsupported operation: {operation}"}

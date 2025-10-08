@@ -27,6 +27,12 @@ resource "aws_bedrockagent_agent_action_group" "mcp_action_group" {
   action_group_name = "${local.name_prefix}-action-group"
   agent_version     = "DRAFT"
   
+  # lifecycle {
+  #   replace_triggered_by = [
+  #     aws_bedrockagent_agent.mcp_agent
+  #   ]
+  # }
+  
   action_group_executor {
     lambda  = aws_lambda_function.mcp_agent_lambda.arn
   }
@@ -59,6 +65,11 @@ resource "aws_bedrockagent_agent_action_group" "mcp_action_group" {
                       query = {
                         type        = "string"
                         description = "The query to process"
+                      }
+                      mcp_type = {
+                        type        = "string"
+                        description = "The type of MCP to use (mongodb, aws, sequential_thinking, file_export, map_visualization)"
+                        enum        = ["mongodb", "mongodb_external", "aws", "sequential_thinking", "file_export", "map_visualization"]
                       }
                       parameters = {
                         type        = "object"

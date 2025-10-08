@@ -67,7 +67,8 @@ resource "aws_lambda_function" "mcp_agent_lambda" {
   role          = aws_iam_role.lambda_role.arn
   handler       = "lambda_function_mcp_agent.lambda_handler"
   runtime       = "python3.11"
-  timeout       = 30
+  timeout     = 300  # 5 minutes instead of 30 seconds
+  memory_size = 1024 # Increase from default 128MB
   
   filename      = data.local_file.lambda_zip.filename
   source_code_hash = data.local_file.lambda_zip.content_sha256

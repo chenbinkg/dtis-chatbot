@@ -3,6 +3,7 @@ import json
 import boto3
 import gradio as gr
 import requests
+import base64
 from auth import verify_token, get_token
 
 # Function to get parameters from SSM
@@ -50,6 +51,7 @@ def authenticate(username, password):
 with gr.Blocks(title="Data Platform Chatbot") as demo:
     gr.Markdown("# Data Platform Chatbot")
     gr.Markdown("Connect with MongoDB through our MCP server")
+    gr.Markdown("Disclaimer: Please note that chatbot responses may not always be accurate or reliable. Always verify critical information independently.")
     
     with gr.Tab("Login"):
         username_input = gr.Textbox(label="Username")
@@ -59,22 +61,22 @@ with gr.Blocks(title="Data Platform Chatbot") as demo:
         token_state = gr.State("")
         
     with gr.Tab("Chat"):
-        chatbot = gr.Chatbot(type="messages")
+        chatbot = gr.Chatbot(type="messages", height=600)
         msg = gr.Textbox(label="Message")
-        mcp_type = gr.Dropdown(
-            label="MCP Type",
-            choices=[
-                "mongodb", 
-                "mongodb_external", 
-                "aws", 
-                "sequential_thinking"
-            ],
-            value="mongodb"
-        )
-        verbose_mode = gr.Checkbox(label="Show Reasoning", value=False)
-        clear = gr.Button("Clear")
         
-        def respond(message, chat_history, token, mcp_type, verbose):
+        with gr.Row():
+            verbose_mode = gr.Checkbox(label="Show Reasoning", value=False)
+            clear = gr.Button("Clear")
+        
+        # File download section
+        with gr.Row(visible=False) as download_row:
+            download_file = gr.File(label="Download Generated File", visible=False)
+            download_info = gr.Textbox(label="File Info", visible=False)
+        
+        # Map display section  
+        map_html = gr.HTML(visible=False)
+        
+        def respond(message, chat_history, token, verbose):
             if not token:
                 return chat_history + [{"role": "assistant", "content": "Please login first"}], ""
             
@@ -84,26 +86,40 @@ with gr.Blocks(title="Data Platform Chatbot") as demo:
             # Get response from MCP server via Bedrock agent
             try:
                 print(f"Invoking Bedrock Agent - ID: {BEDROCK_AGENT_ID}, Alias: {BEDROCK_AGENT_ALIAS_ID}")
-                print(f"Message: {message}, MCP Type: {mcp_type}, Show Reasoning: {verbose}")
+                print(f"Message: {message}, Show Reasoning: {verbose}")
                 # enhanced_message = message
                 
                 # # Use a unique session ID to avoid cached agent state
                 # import uuid
                 # session_id = f"gradio-{str(uuid.uuid4())[:8]}"
-                # Build conversation context from chat history
+                # Use unique session for each request to avoid context overflow
+                import uuid
+                session_id = f"gradio-{str(uuid.uuid4())[:8]}"
+                # Limit conversation context to prevent token overflow
+                MAX_CONTEXT_CHARS = 50000  # ~12,500 tokens
                 context = ""
-                if len(chat_history) > 1:  # More than just current user message
-                    context = "Previous conversation:\n"
-                    for msg in chat_history[:-1]:  # Exclude current message
-                        role = "User" if msg["role"] == "user" else "Assistant"
-                        context += f"{role}: {msg['content']}\n"
-                    context += "\nCurrent question: "
+                
+                if len(chat_history) > 1:
+                    # Only include recent messages that fit within limit
+                    recent_messages = []
+                    char_count = len(message)
+                    
+                    for msg in reversed(chat_history[:-1]):
+                        msg_text = f"{msg['role']}: {msg['content']}\n"
+                        if char_count + len(msg_text) > MAX_CONTEXT_CHARS:
+                            break
+                        recent_messages.insert(0, msg_text)
+                        char_count += len(msg_text)
+                    
+                    if recent_messages:
+                        context = "Recent conversation:\n" + "".join(recent_messages) + "\nCurrent question: "
                 
                 enhanced_message = context + message
                 
-                # Use consistent session ID for conversation continuity
-                import uuid
-                session_id = f"gradio-session-{hash(str(chat_history[:1])) % 10000}"
+                # Final safety check
+                if len(enhanced_message) > 100000:  # ~25,000 tokens
+                    enhanced_message = message  # Fall back to just current message
+
                 
                 response = bedrock_agent.invoke_agent(
                     agentId=BEDROCK_AGENT_ID,
@@ -200,6 +216,38 @@ with gr.Blocks(title="Data Platform Chatbot") as demo:
                 
                 print(f"Final result: {result}")
                 
+                # Parse result if it's JSON string containing file/map data
+                try:
+                    if isinstance(result, str) and ('{' in result and '}' in result):
+                        # Try to extract JSON from result text
+                        import re
+                        json_match = re.search(r'\{.*\}', result, re.DOTALL)
+                        if json_match:
+                            result_data = json.loads(json_match.group())
+                            
+                            if 'file_data' in result_data:
+                                # Handle file download
+                                import tempfile
+                                import os
+                                
+                                file_data = base64.b64decode(result_data['file_data'])
+                                temp_file = tempfile.NamedTemporaryFile(delete=False, suffix=f".{result_data['format']}")
+                                temp_file.write(file_data)
+                                temp_file.close()
+                                
+                                download_file.update(value=temp_file.name, visible=True)
+                                download_info.update(value=f"Generated {result_data['filename']} with {result_data['rows']} rows", visible=True)
+                                download_row.update(visible=True)
+                                
+                                result = f"✅ Generated {result_data['filename']} with {result_data['rows']} rows. Download available below."
+                            
+                            elif 'map_html' in result_data:
+                                # Handle map display
+                                map_html.update(value=result_data['map_html'], visible=True)
+                                result = f"🗺️ Generated map with {result_data['points_count']} observation points. Map displayed below."
+                except:
+                    pass  # Continue with original result if parsing fails
+                
                 # Add assistant response to history
                 chat_history.append({"role": "assistant", "content": result})
                 
@@ -213,7 +261,7 @@ with gr.Blocks(title="Data Platform Chatbot") as demo:
             
             return chat_history, ""
         
-        msg.submit(respond, [msg, chatbot, token_state, mcp_type, verbose_mode], [chatbot, msg])
+        msg.submit(respond, [msg, chatbot, token_state, verbose_mode], [chatbot, msg])
         clear.click(lambda: None, None, chatbot, queue=False)
         
     login_button.click(
