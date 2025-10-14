@@ -24,9 +24,9 @@ class MongoDBMCP(BaseMCP):
             mongo_uri,
             tls=True,
             tlsAllowInvalidCertificates=True,
-            serverSelectionTimeoutMS=5000,
-            connectTimeoutMS=20000,
-            socketTimeoutMS=20000
+            serverSelectionTimeoutMS=30000,
+            connectTimeoutMS=30000,
+            socketTimeoutMS=30000
         )
         self.db_name = database_name
 

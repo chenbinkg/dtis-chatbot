@@ -145,91 +145,23 @@ aws ecs describe-services \
   --query 'services[0].{Status:status,Running:runningCount,Desired:desiredCount,Deployment:deployments[0].status}'
 ```
 
-## Step 4: Create Cognito Users
 
-Create users for authentication:
-
-```bash
-cd infra/2-chatbot-interface
-
-# Get Cognito User Pool ID
-USER_POOL_ID=$(terraform output -raw cognito_user_pool_id)
-
-# Create a user (email as username)
-aws cognito-idp admin-create-user \
-  --user-pool-id $USER_POOL_ID \
-  --username user@example.com \
-  --user-attributes Name=email,Value=user@example.com Name=email_verified,Value=true \
-  --temporary-password TempPass123! \
-  --message-action SUPPRESS \
-  --region ap-southeast-2
-
-# Set permanent password (skips force change password)
-aws cognito-idp admin-set-user-password \
-  --user-pool-id $USER_POOL_ID \
-  --username user@example.com \
-  --password MyPassword123! \
-  --permanent \
-  --region ap-southeast-2
-
-```
-
-## Step 5: Setup Taxonomy Knowledge Base
-
-Upload DTIS taxonomy data to the GraphRAG knowledge base:
-
-```bash
-cd dtis_ontology
-
-# Upload taxonomy data to knowledge base
-python upload_taxonomy_to_kb.py
-
-# Check ingestion status
-KB_ID=$(cd ../infra/2-chatbot-interface && terraform output -raw knowledge_base_id)
-aws bedrock-agent list-ingestion-jobs --knowledge-base-id $KB_ID --region ap-southeast-2
-
-# Test knowledge base
-aws bedrock-agent-runtime retrieve \
-  --knowledge-base-id $KB_ID \
-  --retrieval-query '{"text": "What is Stylasteridae?"}' \
-  --region ap-southeast-2
-```
-
-**Note**: Ingestion may take 5-10 minutes. The chatbot will have enhanced taxonomy knowledge once complete.
-
-## Step 6: Access the Application
+## Step 4: Access the Application
 
 1. Get the ALB DNS name:
 ```bash
 terraform output alb_dns_name
 ```
 
-2. Access the Gradio UI at: `http://<alb-dns-name>`
+2. Access the Gradio UI at: `https://<alb-dns-name>`
 
 3. **Login credentials:**
-   - Username: `user@example.com`
-   - Password: `MyPassword123!`
+   - Entra IDP login using SSO, no password is needed
 
 4. **Usage:**
    - Click **Login** tab first
-   - Enter credentials and login
-   - Switch to **Chat** tab to interact with MCP server
-   - Ask taxonomy questions like "What is Stylasteridae?" to test knowledge base
+   - It will redirect you to **Chat** tab to interact with MCP server
 
-5. **Password Management:**
-   
-   **Note**: Cognito Hosted UI is not available due to HTTP callback URL limitations.
-   
-   **For password changes, users must contact admin who can reset passwords:**
-   ```bash
-   # Admin resets user password
-   aws cognito-idp admin-set-user-password \
-     --user-pool-id $(terraform output -raw cognito_user_pool_id) \
-     --username user@example.com \
-     --password NewPassword123! \
-     --permanent \
-     --region ap-southeast-2
-   ```
 
 ## Local Development
 

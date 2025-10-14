@@ -65,3 +65,17 @@ resource "aws_ssm_parameter" "bedrock_agent_alias_id" {
   value = aws_bedrockagent_agent_alias.mcp_agent_alias.agent_alias_id
   tags  = local.tags
 }
+
+resource "aws_ssm_parameter" "cognito_domain" {
+  name  = "/remote-mcp-server/cognito-domain"
+  type  = "String"
+  value = "https://${aws_cognito_user_pool_domain.main.domain}.auth.${data.aws_region.current.name}.amazoncognito.com"
+  tags  = local.tags
+}
+
+resource "aws_ssm_parameter" "redirect_uri" {
+  name  = "/remote-mcp-server/redirect-uri"
+  type  = "String"
+  value = "https://${aws_lb.main.dns_name}/callback"
+  tags  = local.tags
+}

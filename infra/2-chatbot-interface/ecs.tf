@@ -1,3 +1,9 @@
+# Generate a random session secret key
+resource "random_password" "session_secret" {
+  length  = 64
+  special = false
+}
+
 # ECS Cluster for Gradio UI
 resource "aws_ecs_cluster" "main" {
   name = "${local.name_prefix}-cluster"
@@ -44,6 +50,10 @@ resource "aws_ecs_task_definition" "gradio_ui" {
         {
           name  = "AWS_REGION"
           value = var.aws_region
+        },
+        {
+          name  = "SESSION_SECRET_KEY"
+          value = random_password.session_secret.result
         }
       ]
       logConfiguration = {

@@ -4,7 +4,12 @@ import boto3
 import gradio as gr
 import requests
 import base64
-from auth import verify_token, get_token
+import uuid
+from fastapi import FastAPI, Request, Depends, APIRouter
+from authlib.integrations.starlette_client import OAuth
+from starlette.config import Config
+from starlette.responses import RedirectResponse, JSONResponse
+from starlette.middleware.sessions import SessionMiddleware
 
 # Function to get parameters from SSM
 def get_ssm_parameter(name, default_value=None):
@@ -22,8 +27,14 @@ MCP_SERVER_URL = get_ssm_parameter('/remote-mcp-server/mcp-server-url', 'http://
 MONGODB_MCP_SERVER_URL = get_ssm_parameter('/remote-mcp-server/mongodb-mcp-server-url', 'http://localhost:8001')
 COGNITO_USER_POOL_ID = get_ssm_parameter('/remote-mcp-server/cognito-user-pool-id')
 COGNITO_CLIENT_ID = get_ssm_parameter('/remote-mcp-server/cognito-client-id')
+COGNITO_DOMAIN = get_ssm_parameter('/remote-mcp-server/cognito-domain', 'https://data-platform-mcp-dev-auth.auth.ap-southeast-2.amazoncognito.com')
+REDIRECT_URI = get_ssm_parameter('/remote-mcp-server/redirect-uri', 'https://data-platform-mcp-dev-alb-502822202.ap-southeast-2.elb.amazonaws.com/callback')
 BEDROCK_AGENT_ID = get_ssm_parameter('/remote-mcp-server/bedrock-agent-id')
 BEDROCK_AGENT_ALIAS_ID = get_ssm_parameter('/remote-mcp-server/bedrock-agent-alias-id')
+# Use environment variable for session secret, fallback to a fixed default for dev
+SECRET_KEY = os.environ.get('SESSION_SECRET_KEY', 'dev-secret-key-change-in-production-' + os.environ.get('AWS_REGION', 'default'))
+if SECRET_KEY.startswith('dev-secret'):
+    print("WARNING: Using default session secret. Set SESSION_SECRET_KEY environment variable in production.")
 
 # Initialize Bedrock client
 bedrock_runtime = boto3.client(
@@ -37,29 +48,136 @@ bedrock_agent = boto3.client(
     region_name=AWS_REGION
 )
 
-def authenticate(username, password):
-    """Authenticate user with Cognito"""
+# Initialize FastAPI app
+app = FastAPI()
+
+# Add health check endpoint BEFORE middleware to ensure it's not affected
+@app.get('/health')
+async def health_check():
+    return {"status": "healthy"}
+
+@app.get('/debug-session')
+async def debug_session(request: Request):
+    return {
+        "session_data": dict(request.session),
+        "has_user": 'user' in request.session,
+        "user_data": request.session.get('user', 'No user'),
+        "cookies": dict(request.cookies)
+    }
+
+@app.get('/test-session')
+async def test_session(request: Request):
+    # Test setting and reading session
+    request.session['test'] = 'value'
+    return {"test": request.session.get('test'), "all": dict(request.session)}
+
+app.add_middleware(SessionMiddleware, secret_key=SECRET_KEY, max_age=3600, same_site='lax')
+
+# Configure OAuth (public client - no secret needed for SAML)
+config_data = {'COGNITO_CLIENT_ID': COGNITO_CLIENT_ID}
+starlette_config = Config(environ=config_data)
+oauth = OAuth(starlette_config)
+oauth.register(
+    name='cognito',
+    client_id=COGNITO_CLIENT_ID,
+    client_secret=None,
+    authorize_url=f'{COGNITO_DOMAIN}/oauth2/authorize',
+    access_token_url=f'{COGNITO_DOMAIN}/oauth2/token',
+    userinfo_endpoint=f'{COGNITO_DOMAIN}/oauth2/userInfo',
+    jwks_uri=f'https://cognito-idp.{AWS_REGION}.amazonaws.com/{COGNITO_USER_POOL_ID}/.well-known/jwks.json',
+    client_kwargs={'scope': 'email openid', 'code_challenge_method': 'S256'}
+)
+
+def get_user(request: Request):
+    user = request.session.get('user')
+    if user:
+        print(f"Session user found: {user}")
+        return user.get('email')
+    print("No user in session")
+    return None
+
+@app.get('/login')
+async def login(request: Request):
+    print(f"Login endpoint hit, session before: {dict(request.session)}")
+    redirect_uri = REDIRECT_URI
+    print(f"Redirecting to Cognito with redirect_uri: {redirect_uri}")
+    response = await oauth.cognito.authorize_redirect(request, redirect_uri)
+    print(f"Session after authorize_redirect: {dict(request.session)}")
+    return response
+
+@app.get('/callback')
+async def callback(request: Request):
     try:
-        token = get_token(username, password, COGNITO_CLIENT_ID)
-        return True, token
+        print(f"Callback received with query params: {request.query_params}")
+        print(f"Callback URL: {request.url}")
+        
+        # Check if we have the authorization code
+        if 'code' not in request.query_params:
+            print("ERROR: No authorization code in callback")
+            return RedirectResponse(url='/login-page')
+        
+        # For public client with PKCE
+        token = await oauth.cognito.authorize_access_token(request)
+        print(f"Token received: {token.keys() if token else 'None'}")
+        
+        if not token:
+            print("ERROR: No token received from Cognito")
+            return RedirectResponse(url='/login-page')
+        
+        userinfo = token.get('userinfo', {})
+        
+        # If userinfo not in token, fetch it
+        if not userinfo and 'access_token' in token:
+            print("Fetching userinfo from endpoint")
+            resp = await oauth.cognito.get(f'{COGNITO_DOMAIN}/oauth2/userInfo', token=token)
+            userinfo = resp.json()
+        
+        if not userinfo:
+            print("ERROR: No userinfo received")
+            return RedirectResponse(url='/login-page')
+        
+        request.session['user'] = userinfo
+        print(f"User logged in and saved to session: {userinfo}")
+        print(f"Session contents: {dict(request.session)}")
+        
+        # Redirect directly to /gradio instead of /
+        return RedirectResponse(url='/gradio')
     except Exception as e:
-        return False, str(e)
+        print(f"OAuth error: {e}")
+        import traceback
+        traceback.print_exc()
+        return RedirectResponse(url='/login-page')
 
+@app.get('/logout')
+async def logout(request: Request):
+    request.session.pop('user', None)
+    return RedirectResponse(url='/')
 
+# Login page
+with gr.Blocks() as login_demo:
+    gr.Markdown("# Data Platform Chatbot")
+    gr.Markdown("Please login to continue")
+    gr.Button("Login with Entra ID", link="/login")
 
-# Create Gradio interface
+app = gr.mount_gradio_app(app, login_demo, path="/login-page")
+
+# Root endpoint - defined after Gradio mount to avoid conflicts
+@app.get('/')
+async def public(request: Request, user: str = Depends(get_user)):
+    print(f"Root endpoint hit, user: {user}")
+    if user:
+        print(f"Redirecting to /gradio for user: {user}")
+        return RedirectResponse(url='/gradio')
+    print("No user, redirecting to /login-page")
+    return RedirectResponse(url='/login-page')
+
+# Main chat interface
 with gr.Blocks(title="Data Platform Chatbot") as demo:
     gr.Markdown("# Data Platform Chatbot")
     gr.Markdown("Connect with MongoDB through our MCP server")
     gr.Markdown("Disclaimer: Please note that chatbot responses may not always be accurate or reliable. Always verify critical information independently.")
+    gr.Button("Logout", link="/logout")
     
-    with gr.Tab("Login"):
-        username_input = gr.Textbox(label="Username")
-        password_input = gr.Textbox(label="Password", type="password")
-        login_button = gr.Button("Login")
-        login_output = gr.Textbox(label="Status")
-        token_state = gr.State("")
-        
     with gr.Tab("Chat"):
         chatbot = gr.Chatbot(type="messages", height=600)
         msg = gr.Textbox(label="Message")
@@ -76,8 +194,8 @@ with gr.Blocks(title="Data Platform Chatbot") as demo:
         # Map display section  
         map_html = gr.HTML(visible=False)
         
-        def respond(message, chat_history, token, verbose):
-            if not token:
+        def respond(message, chat_history, verbose, request: gr.Request):
+            if not request.username:
                 return chat_history + [{"role": "assistant", "content": "Please login first"}], ""
             
             # Add user message to history
@@ -89,11 +207,7 @@ with gr.Blocks(title="Data Platform Chatbot") as demo:
                 print(f"Message: {message}, Show Reasoning: {verbose}")
                 # enhanced_message = message
                 
-                # # Use a unique session ID to avoid cached agent state
-                # import uuid
-                # session_id = f"gradio-{str(uuid.uuid4())[:8]}"
-                # Use unique session for each request to avoid context overflow
-                import uuid
+                # Bedrock agent session ID - unique per conversation
                 session_id = f"gradio-{str(uuid.uuid4())[:8]}"
                 # Limit conversation context to prevent token overflow
                 MAX_CONTEXT_CHARS = 50000  # ~12,500 tokens
@@ -261,14 +375,11 @@ with gr.Blocks(title="Data Platform Chatbot") as demo:
             
             return chat_history, ""
         
-        msg.submit(respond, [msg, chatbot, token_state, verbose_mode], [chatbot, msg])
+        msg.submit(respond, [msg, chatbot, verbose_mode], [chatbot, msg])
         clear.click(lambda: None, None, chatbot, queue=False)
-        
-    login_button.click(
-        authenticate,
-        [username_input, password_input],
-        [login_output, token_state]
-    )
+
+app = gr.mount_gradio_app(app, demo, path="/gradio", auth_dependency=get_user)
 
 if __name__ == "__main__":
-    demo.launch(server_name="0.0.0.0", server_port=7860)
+    import uvicorn
+    uvicorn.run(app, host="0.0.0.0", port=7860)
