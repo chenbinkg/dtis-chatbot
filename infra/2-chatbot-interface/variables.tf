@@ -111,6 +111,25 @@ variable "mongo_db" {
   default     = "data_platform"
 }
 
+variable "entra_metadata_url" {
+  type        = string
+  description = "Entra ID SAML metadata URL from Azure AD"
+  default     = "https://login.microsoftonline.com/TENANT_ID/federationmetadata/2007-06/federationmetadata.xml?appid=APP_ID"
+  sensitive   = true
+}
+
+variable "custom_attribute_name" {
+  type        = string
+  description = "Custom attribute name for group mapping"
+  default     = "dtis-chatbot"
+}
+
+variable "identity_provider_name" {
+  type        = string
+  description = "Identity provider name"
+  default     = "EntraIDP"
+}
+
 variable "sagemaker_vpc_cidr" {
   type    = string
   default = "192.168.0.0/16"

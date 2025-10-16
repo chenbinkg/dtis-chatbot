@@ -22,9 +22,12 @@ terraform init -backend-config="bucket=${PROJECT_NAME}-${ENVIRONMENT}-${AWS_ACCO
 ```bash
 terraform plan -out=plan.tfplan \
   -var="environment=${ENVIRONMENT}" \
-  -var="mongo_uri=mongodb+srv://username:password@cluster.mongodb.net" \
-  -var="mongo_db=data_platform"
+  -var="mongo_uri=${MONGODB_URI}" \
+  -var="mongo_db=${MONGODB_DB}" \
+  -var="entra_metadata_url=https://login.microsoftonline.com/TENANT_ID/federationmetadata/2007-06/federationmetadata.xml?appid=APP_ID"
 ```
+
+**Note**: Replace the `entra_metadata_url` with the actual metadata URL provided by IT after Entra ID integration is configured.
 
 3. Deploy the infrastructure:
 ```bash
@@ -34,11 +37,48 @@ terraform apply plan.tfplan
 **Note**: The infrastructure creates:
 - ECS Fargate cluster and services
 - ECR repositories for containers
-- Cognito User Pool and Client
+- Cognito User Pool with Entra ID SAML integration
+- Cognito User Pool Client with OAuth configuration
 - Bedrock Agent and Alias with Knowledge Base
-<!-- - Neptune Analytics Graph for taxonomy -->
 - S3 bucket for knowledge base documents
 - All necessary networking and IAM roles
+
+### Entra ID Integration Setup
+
+**Before first deployment:**
+
+1. Provide the Cognito User Pool ID to IT for Entra ID configuration:
+```bash
+# After first terraform apply (without entra_metadata_url)
+terraform output cognito_user_pool_id
+```
+
+2. IT will configure Entra ID and provide the metadata URL in format:
+```
+https://login.microsoftonline.com/{TENANT_ID}/federationmetadata/2007-06/federationmetadata.xml?appid={APP_ID}
+```
+
+3. Update terraform with the metadata URL:
+```bash
+terraform plan -out=plan.tfplan \
+  -var="environment=${ENVIRONMENT}" \
+  -var="mongo_uri=${MONGODB_URI}" \
+  -var="mongo_db=${MONGODB_DB}" \
+  -var="entra_metadata_url=https://login.microsoftonline.com/41caed73-6a0c-468a-ba49-9ff6aafd1c77/federationmetadata/2007-06/federationmetadata.xml?appid=18a5b7fc-1f43-4f3b-a599-2b772f6055ca"
+
+terraform apply plan.tfplan
+```
+
+**What gets configured automatically:**
+- Custom attribute: `custom:dtis-chatbot` for group mapping
+- Identity provider: `EntraIDP` with SAML
+- Attribute mapping:
+  - `email` → `http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress`
+  - `custom:dtis-chatbot` → `http://schemas.microsoft.com/ws/2008/06/identity/claims/groups`
+- User pool client with EntraIDP as supported identity provider
+
+**User Management:**
+No manual user creation needed! Users are automatically added to Cognito when they first log in through Entra ID, provided they are members of the authorized Azure AD group.
 
 ## Step 3: Build and Deploy Containers
 
