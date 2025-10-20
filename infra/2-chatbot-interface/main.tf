@@ -1,3 +1,7 @@
+# Data sources
+data "aws_caller_identity" "current" {}
+data "aws_region" "current" {}
+
 locals {
   tags = {
     creation_method  = "terraform"
@@ -8,5 +12,5 @@ locals {
     ProjectName = var.project_name
     Environment = var.environment
   }
+  name_prefix = "${var.project_name}-${var.environment}"
 }
-
