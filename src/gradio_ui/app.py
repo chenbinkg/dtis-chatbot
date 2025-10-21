@@ -196,10 +196,14 @@ with gr.Blocks(title="Data Platform Chatbot") as demo:
         
         def respond(message, chat_history, verbose, request: gr.Request):
             if not request.username:
-                return chat_history + [{"role": "assistant", "content": "Please login first"}], ""
+                yield chat_history + [{"role": "assistant", "content": "Please login first"}], ""
+                return
             
             # Add user message to history
             chat_history.append({"role": "user", "content": message})
+            
+            # Initialize assistant message
+            chat_history.append({"role": "assistant", "content": ""})
             
             # Get response from MCP server via Bedrock agent
             try:
@@ -235,12 +239,16 @@ with gr.Blocks(title="Data Platform Chatbot") as demo:
                     enhanced_message = message  # Fall back to just current message
 
                 
+                # Use invoke_agent_with_response_stream for true streaming
                 response = bedrock_agent.invoke_agent(
                     agentId=BEDROCK_AGENT_ID,
                     agentAliasId=BEDROCK_AGENT_ALIAS_ID,
                     inputText=enhanced_message,
                     sessionId=session_id,
-                    enableTrace=True
+                    enableTrace=True,
+                    streamingConfigurations={
+                        'streamFinalResponse': True
+                    }
                 )
                 # TO-DO: when the chat history is too long, then ask agent to summarize the session
                 print(f"Bedrock agent response keys: {list(response.keys())}")
@@ -260,15 +268,24 @@ with gr.Blocks(title="Data Platform Chatbot") as demo:
                                 chunk = event['chunk']
                                 if 'bytes' in chunk:
                                     chunk_text = chunk['bytes'].decode('utf-8')
-                                    print(f"Chunk text: {chunk_text}")
+                                    # print(f"Chunk text: {chunk_text}")
                                     result_text += chunk_text
+                                    
+                                    # Update chat history with streaming response (prepend reasoning if exists)
+                                    full_content = "".join(reasoning_steps) + result_text
+                                    chat_history[-1]["content"] = full_content
+                                    yield chat_history, ""
+                                    
+                                    # Add delay to slow down word appearance
+                                    import time
+                                    time.sleep(0.05)  # 50ms delay between chunks
                             elif 'trace' in event:
                                 # Check if this trace contains the final response
                                 trace_outer = event.get('trace', {})
                                 trace_inner = trace_outer.get('trace', {})
                                 orchestration_trace = trace_inner.get('orchestrationTrace', {})
                                 
-                                # Capture reasoning steps for verbose mode
+                                # Capture reasoning steps for verbose mode and display immediately
                                 if verbose and 'modelInvocationOutput' in orchestration_trace:
                                     model_output = orchestration_trace['modelInvocationOutput']
                                     if 'rawResponse' in model_output and 'content' in model_output['rawResponse']:
@@ -276,28 +293,32 @@ with gr.Blocks(title="Data Platform Chatbot") as demo:
                                         content_array = content_json.get("content", [])
                                         # Extract thinking content from the content array
                                         import re
-                                        # print("content array length: ", len(content_array))
                                         if content_array:
                                             for content_item in content_array:
                                                 if 'text' in content_item:
                                                     text_content = content_item.get("text", "")
-                                                    # print(f"Text content: {text_content}")
                                                     if text_content:
                                                         if '</thinking>' in text_content:
                                                             thinking_match = re.search(r'<thinking>(.*?)</thinking>', text_content, re.DOTALL)
                                                             if thinking_match:
                                                                 thinking_text = thinking_match.group(1).strip()
-                                                                reasoning_steps.append(f"🤔 **Agent Thinking**: {thinking_text}")
-                                                                # print(f"Thinking text: {thinking_text}")
+                                                                reasoning_step = f"🤔 **Agent Thinking**: {thinking_text}\n\n"
+                                                                reasoning_steps.append(reasoning_step)
+                                                                # Display reasoning immediately
+                                                                chat_history[-1]["content"] = "".join(reasoning_steps) + result_text
+                                                                yield chat_history, ""
                                                         if '</answer>' in text_content:
                                                             answer_match = re.search(r'<answer>(.*?)</answer>', text_content, re.DOTALL)
                                                             if answer_match:
                                                                 answer_text = answer_match.group(1).strip()
-                                                                reasoning_steps.append(f"💡 **Agent Answer**: {answer_text[:100]}...")
-                                                                # print(f"Answer text: {answer_text}")
+                                                                reasoning_step = f"💡 **Agent Answer Preview**: {answer_text[:100]}...\n\n"
+                                                                reasoning_steps.append(reasoning_step)
+                                                                # Display reasoning immediately
+                                                                chat_history[-1]["content"] = "".join(reasoning_steps) + result_text
+                                                                yield chat_history, ""
 
                                 
-                                # Capture tool results for verbose mode
+                                # Capture tool results for verbose mode and display immediately
                                 if verbose and 'observation' in orchestration_trace:
                                     observation = orchestration_trace['observation']
                                     if 'actionGroupInvocationOutput' in observation:
@@ -308,27 +329,33 @@ with gr.Blocks(title="Data Platform Chatbot") as demo:
                                                 print("Tool result:", tool_result)
                                                 if tool_result.get('status') == 'success':
                                                     result_data = tool_result.get('result', {})
-                                                    reasoning_steps.append(f"✅ **Tool Result**: {str(result_data)[:100]}...")
+                                                    tool_step = f"✅ **Tool Result**: {str(result_data)[:200]}...\n\n"
+                                                    reasoning_steps.append(tool_step)
                                                 else:
-                                                    reasoning_steps.append(f"❌ **Tool Error**: {tool_result.get('message', 'Unknown error')}")
+                                                    tool_step = f"❌ **Tool Error**: {tool_result.get('message', 'Unknown error')}\n\n"
+                                                    reasoning_steps.append(tool_step)
                                             except:
-                                                reasoning_steps.append(f"📄 **Tool Output**: {action_output['text'][:100]}...")
+                                                tool_step = f"📄 **Tool Output**: {action_output['text'][:200]}...\n\n"
+                                                reasoning_steps.append(tool_step)
+                                            
+                                            # Display tool result immediately
+                                            chat_history[-1]["content"] = "".join(reasoning_steps) + result_text
+                                            yield chat_history, ""
                                 
                                 # print(f"Trace event: {trace}")  # Comment out to reduce log noise
                     except Exception as stream_error:
                         print(f"Error processing stream: {stream_error}")
                         result_text = f"Stream processing error: {str(stream_error)}"
                     
-                    # Add reasoning steps if verbose mode is enabled
-                    if verbose and reasoning_steps:
-                        reasoning_text = "\n\n**🔍 Reasoning Process:**\n" + "\n".join(reasoning_steps) + "\n\n---\n\n"
-                        result_text = reasoning_text + result_text
-                    
-                    result = result_text if result_text else "No response from agent"
+                    # Reasoning steps are already displayed in real-time, just finalize
+                    result = "".join(reasoning_steps) + result_text if result_text else "No response from agent"
                 else:
                     result = "No completion in response"
                 
                 print(f"Final result: {result}")
+                
+                # Update final response
+                chat_history[-1]["content"] = result
                 
                 # Parse result if it's JSON string containing file/map data
                 try:
@@ -353,17 +380,14 @@ with gr.Blocks(title="Data Platform Chatbot") as demo:
                                 download_info.update(value=f"Generated {result_data['filename']} with {result_data['rows']} rows", visible=True)
                                 download_row.update(visible=True)
                                 
-                                result = f"✅ Generated {result_data['filename']} with {result_data['rows']} rows. Download available below."
+                                chat_history[-1]["content"] = f"✅ Generated {result_data['filename']} with {result_data['rows']} rows. Download available below."
                             
                             elif 'map_html' in result_data:
                                 # Handle map display
                                 map_html.update(value=result_data['map_html'], visible=True)
-                                result = f"🗺️ Generated map with {result_data['points_count']} observation points. Map displayed below."
+                                chat_history[-1]["content"] = f"🗺️ Generated map with {result_data['points_count']} observation points. Map displayed below."
                 except:
                     pass  # Continue with original result if parsing fails
-                
-                # Add assistant response to history
-                chat_history.append({"role": "assistant", "content": result})
                 
             except Exception as e:
                 error_msg = f"Error: {str(e)}"
@@ -373,7 +397,7 @@ with gr.Blocks(title="Data Platform Chatbot") as demo:
                 print(f"Traceback: {traceback.format_exc()}")
                 chat_history.append({"role": "assistant", "content": error_msg})
             
-            return chat_history, ""
+            yield chat_history, ""
         
         msg.submit(respond, [msg, chatbot, verbose_mode], [chatbot, msg])
         clear.click(lambda: None, None, chatbot, queue=False)
